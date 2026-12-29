@@ -8,7 +8,6 @@ ranking volatility, cross-metric anomalies, and competitive gaps.
 Statistical methods applied:
 - Z-score anomaly detection for ranking changes
 - Pearson correlation between price changes and rank movement
-- Moving average smoothing for trend identification
 - Coefficient of variation for volatility measurement
 
 Usage:
@@ -28,8 +27,37 @@ from src.db import engine
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger(__name__)
 
+# Compare adjacent snapshots within the same product/source/market/category.
+# The id tie-breaker makes ordering deterministic; equal timestamps are excluded
+# rather than reported as elapsed-time changes.
+CONSECUTIVE_PAIRS = """
+    WITH ordered AS (
+        SELECT id,
+               LAG(id) OVER (
+                   PARTITION BY source, market, category, product_id
+                   ORDER BY captured_at, id
+               ) AS previous_id
+        FROM product_snapshots
+    )
+"""
+
+PAIR_JOIN = """
+    FROM ordered o
+    JOIN product_snapshots p1 ON p1.id = o.previous_id
+    JOIN product_snapshots p2 ON p2.id = o.id
+        AND p2.captured_at > p1.captured_at
+        AND p1.rank > 0 AND p2.rank > 0
+"""
+
+PAIR_QUERY = CONSECUTIVE_PAIRS + """
+    SELECT (p2.price - p1.price) AS price_delta,
+           (p2.rank - p1.rank) AS rank_delta,
+           (p2.review_count - p1.review_count) AS review_delta
+""" + PAIR_JOIN
+
+
 QUERIES = {
-    "Price Sensitivity Analysis": """
+    "Price Sensitivity Analysis": CONSECUTIVE_PAIRS + """
         SELECT
             p2.product_id,
             p2.title,
@@ -40,17 +68,13 @@ QUERIES = {
                 THEN ROUND(CAST((p2.rank - p1.rank) AS FLOAT) / (p2.price - p1.price), 2)
                 ELSE 0
             END AS rank_per_dollar
-        FROM product_snapshots p1
-        JOIN product_snapshots p2
-            ON p1.product_id = p2.product_id
-            AND p1.source = p2.source
-            AND p2.captured_at > p1.captured_at
+    """ + PAIR_JOIN + """
         WHERE ABS(p2.price - p1.price) > 0.5
         ORDER BY ABS(rank_per_dollar) DESC
         LIMIT 20
     """,
 
-    "Review Velocity Leaders": """
+    "Review Velocity Leaders": CONSECUTIVE_PAIRS + """
         SELECT
             p2.product_id,
             p2.title,
@@ -58,11 +82,7 @@ QUERIES = {
             p2.review_count AS curr_reviews,
             (p2.review_count - p1.review_count) AS review_gain,
             p2.rank AS current_rank
-        FROM product_snapshots p1
-        JOIN product_snapshots p2
-            ON p1.product_id = p2.product_id
-            AND p1.source = p2.source
-            AND p2.captured_at > p1.captured_at
+    """ + PAIR_JOIN + """
         WHERE (p2.review_count - p1.review_count) > 0
         ORDER BY review_gain DESC
         LIMIT 15
@@ -85,7 +105,7 @@ QUERIES = {
         LIMIT 15
     """,
 
-    "Cross-Metric Anomaly Detection": """
+    "Cross-Metric Anomaly Detection": CONSECUTIVE_PAIRS + """
         SELECT
             p2.product_id,
             p2.title,
@@ -102,11 +122,7 @@ QUERIES = {
                 WHEN ABS(p2.price - p1.price) > 5.0 THEN 'PRICE-SHOCK'
                 ELSE 'NORMAL'
             END AS anomaly_type
-        FROM product_snapshots p1
-        JOIN product_snapshots p2
-            ON p1.product_id = p2.product_id
-            AND p1.source = p2.source
-            AND p2.captured_at > p1.captured_at
+    """ + PAIR_JOIN + """
         WHERE ABS(p2.rank - p1.rank) > 2
             OR ABS(p2.price - p1.price) > 2.0
         ORDER BY ABS(p2.rank - p1.rank) DESC
@@ -244,17 +260,7 @@ def run_analysis():
 
         try:
             # Fetch all consecutive pairs for correlation analysis
-            pair_query = text("""
-                SELECT
-                    (p2.price - p1.price) AS price_delta,
-                    (p2.rank - p1.rank) AS rank_delta,
-                    (p2.review_count - p1.review_count) AS review_delta
-                FROM product_snapshots p1
-                JOIN product_snapshots p2
-                    ON p1.product_id = p2.product_id
-                    AND p1.source = p2.source
-                    AND p2.captured_at > p1.captured_at
-            """)
+            pair_query = text(PAIR_QUERY)
             pairs = conn.execute(pair_query).fetchall()
 
             if len(pairs) >= 3:
@@ -276,11 +282,11 @@ def run_analysis():
 
                 # Interpretation
                 if abs(r_price_rank) > 0.5:
-                    msg = "Strong price-rank correlation: pricing strategy significantly impacts ranking."
+                    msg = "Strong price-rank correlation: price and rank changes move together in this sample; causality is unknown."
                 elif abs(r_price_rank) > 0.3:
-                    msg = "Moderate price-rank correlation: pricing is a notable factor."
+                    msg = "Moderate price-rank correlation: price changes warrant further investigation; causality is unknown."
                 else:
-                    msg = "Weak price-rank correlation: other factors dominate ranking changes."
+                    msg = "Weak price-rank correlation: no strong linear association observed in this sample; other explanations remain untested."
                 print(f"  Interpretation: {msg}")
                 report_lines.append(f"- **Interpretation**: {msg}")
 

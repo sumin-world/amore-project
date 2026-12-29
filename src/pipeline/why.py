@@ -57,12 +57,12 @@ def _build_prompt(prev: ProductSnapshot, curr: ProductSnapshot, evidence: dict) 
         f"- Rating: {prev.rating:.1f} → {curr.rating:.1f} (Δ {drat:+.1f})\n"
         f"- Thumbnail: {'changed' if img else 'unchanged'}\n\n"
         f"Provide:\n"
-        f"1. Top 2 causes of the ranking change\n"
+        f"1. Up to 2 observed changes and explicitly labeled possible explanations (not proven causes)\n"
         f"2. Impact level (HIGH / MID / LOW)\n"
         f"3. Whether urgent action is needed\n"
-        f"4. 1-2 action items\n\n"
+        f"4. 1-2 verification or monitoring actions. If evidence is insufficient, say so.\n\n"
         f"Be concise (≤150 words). Use this format:\n"
-        f'"Rank 3→9 (+6) | Cause: price cut $5 (HIGH) + review surge +50 (MID) '
+        f'"Rank 3→9 (+6) | Observed: price cut $5 + review surge +50 | Hypothesis: investigate pricing '
         f'| Action: monitor competitor pricing"'
     )
 
@@ -125,22 +125,22 @@ def _rule_fallback(prev: ProductSnapshot, curr: ProductSnapshot, evidence: dict)
         else f"Rank stable at #{curr.rank}"
     )
 
-    causes = []
+    observations = []
     if abs(dp) > 1.5:
-        causes.append(f"price {'cut' if dp < 0 else 'hike'} ${abs(dp):.2f}")
+        observations.append(f"price {'cut' if dp < 0 else 'hike'} ${abs(dp):.2f}")
     if drev > 100:
-        causes.append(f"review surge +{drev}")
+        observations.append(f"review surge +{drev}")
     elif drev > 30:
-        causes.append(f"review growth +{drev}")
+        observations.append(f"review growth +{drev}")
     if abs(drat) >= 0.2:
-        causes.append(f"rating {'up' if drat > 0 else 'down'} {abs(drat):.1f}")
+        observations.append(f"rating {'up' if drat > 0 else 'down'} {abs(drat):.1f}")
     if evidence.get("image_diff", {}).get("changed"):
-        causes.append("thumbnail changed")
+        observations.append("thumbnail changed")
 
-    body = " + ".join(causes) if causes else "no significant drivers"
+    body = " + ".join(observations) if observations else "no significant drivers"
     urgency = " → urgent action needed" if dr > 3 else (" → monitor" if dr > 0 else "")
 
-    return f"{header} | {body}{urgency}"
+    return f"{header} | Observed: {body}{urgency} | Cause unverified"
 
 
 # ── public API ───────────────────────────────────────────────────────────

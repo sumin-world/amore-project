@@ -2,7 +2,7 @@
 
 **Automated product ranking analysis with change detection, AI-generated reports, and an interactive dashboard.**
 
-A team entry for the 2026 Amorepacific AI Innovation Challenge (Nov 2025 – Jan 2026), refactored after the competition (Feb – Apr 2026), exploring automated e-commerce analytics with AI-driven root-cause analysis.
+A team entry for the 2026 Amorepacific AI Innovation Challenge (Nov 2025 – Jan 2026), refactored after the competition (Feb – Apr 2026), exploring automated e-commerce analytics with AI-assisted investigation of possible ranking-change drivers.
 
 ## Business Context
 
@@ -14,7 +14,7 @@ Brand managers currently monitor this by hand, checking dashboards daily and com
 
 | Business Question | How This Pipeline Answers It |
 |---|---|
-| Why did our product ranking drop? | Change detection scores each driver (price, reviews, rating, image) and generates an AI explanation |
+| Why did our product ranking drop? | Change detection scores each driver (price, reviews, rating, image) and generates an AI-generated hypothesis for human review |
 | Should we intervene or wait? | ROI simulator estimates weekly loss vs. intervention cost |
 | How are competitors performing? | Competitive dashboard compares rankings, prices, and review velocity across brands |
 | Are competitors A/B testing thumbnails? | Perceptual hashing (pHash) detects image changes with 15.6% tolerance |
@@ -166,13 +166,13 @@ docker compose up --build
 │   ├── collect.py              # Data collection CLI
 │   ├── analyze.py              # Analysis + report generation
 │   └── sql_analysis.py         # Statistical analysis (correlation, z-score, CV)
-├── tests/                      # 63 unit tests
+├── tests/                      # 66 unit tests
 │   ├── test_detector.py        # Change detection + image diff (12 tests)
-│   ├── test_why.py             # Rule-based report generation (8 tests)
+│   ├── test_why.py             # Rule-based report generation (9 tests)
 │   ├── test_models.py          # ORM schema + constraints (4 tests)
 │   ├── test_parsing.py         # Shared parsing utilities (11 tests)
 │   ├── test_config.py          # Config loading (3 tests)
-│   └── test_sql_analysis.py    # SQL queries + statistical functions (24 tests)
+│   └── test_sql_analysis.py    # SQL queries + statistical functions (26 tests)
 ├── app.py                      # Streamlit dashboard
 ├── Dockerfile                  # Container image
 ├── docker-compose.yml          # One-command deployment (SQLite)
@@ -233,11 +233,11 @@ The analysis layer applies statistical techniques beyond basic aggregation:
 
 | Method | Application | Why It Matters |
 |---|---|---|
-| **Pearson Correlation** | Measures linear relationship between price changes and rank movement | Quantifies whether pricing strategy actually drives ranking — separates signal from noise |
-| **Z-Score Anomaly Detection** | Flags ranking changes that are statistically unusual (\|z\| > 2.0) | Identifies events that warrant investigation vs. normal fluctuation |
+| **Pearson Correlation** | Measures linear relationship between price changes and rank movement | Measures linear association; it does not establish causation |
+| **Z-Score Anomaly Detection** | Flags ranking changes that are unusual relative to the sample (\|z\| > 2.0) | Identifies events that warrant investigation vs. normal fluctuation |
 | **Coefficient of Variation** | Measures relative ranking volatility per product (std/mean) | A product at rank #50 with CV=0.4 needs different treatment than rank #5 with CV=0.4 |
 
-These methods are implemented in pure Python (no scipy/numpy dependency for the analysis layer) and tested with 17 unit tests covering edge cases.
+These methods are implemented in pure Python (no scipy/numpy dependency for the analysis layer). The SQL change-pair queries compare adjacent observations within the same source, market, category and product; rows with unavailable rank or no elapsed time are excluded. A correlation or rule-based flag is an investigation lead, not proof of a cause.
 
 ## Database Support
 
@@ -257,12 +257,15 @@ docker compose -f docker-compose.postgres.yml up --build
 DATABASE_URL=postgresql+psycopg2://user:password@localhost:5432/market_insight
 ```
 
-SQLAlchemy ORM abstracts the database layer — all queries, models, and migrations work identically on both backends.
+SQLAlchemy ORM abstracts the database layer — backend compatibility is not fully verified; the statistical runner still contains SQLite-specific aggregation.
 
 ## Limitations
 
 - No automated scraping schedule (manual `collect.py` or cron required).
-- ROI model uses a fixed linear assumption ($3,500/rank position) — not calibrated on real data.
+- ROI model uses a fixed linear assumption ($3,500/rank position) — not calibrated on real data; it is an illustrative scenario, not a measured financial impact.
+- Review-count changes are absolute gains, not time-normalized rates. Snapshot intervals may differ.
+- Missing or invalid rank is excluded from SQL change-pair analysis; other pipeline paths may still require missing-data checks.
+- The reported LLM suggestions require verification against original evidence; they are not confirmed root causes.
 - `amazon_search` source is experimental (single-page only).
 - Playwright scraping can trigger CAPTCHA on repeated runs without rate limiting.
 

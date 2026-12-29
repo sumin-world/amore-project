@@ -97,3 +97,12 @@ class TestBuildWhyReport:
         assert isinstance(result, str)
         assert len(result) > 0
         assert "Rank 3→8" in result
+
+
+def test_report_separates_observations_from_unverified_causes():
+    prev = _make_snapshot(rank=3, price=20.00, minutes_ago=60)
+    curr = _make_snapshot(rank=9, price=25.00)
+    evidence = {"image_diff": {"changed": False}}
+    result = _rule_fallback(prev, curr, evidence)
+    assert "Observed: price hike" in result
+    assert "Cause unverified" in result

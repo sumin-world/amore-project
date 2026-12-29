@@ -177,3 +177,42 @@ class TestCoefficientOfVariation:
     def test_empty(self):
         cv = coefficient_of_variation([])
         assert cv == 0.0
+
+
+def test_pair_query_uses_adjacent_snapshots_and_isolates_markets(db_engine):
+    from scripts.sql_analysis import PAIR_QUERY
+
+    with db_engine.begin() as conn:
+        # Same product/source/category, but a third US snapshot and separate market.
+        conn.execute(text("""
+            INSERT INTO product_snapshots
+                (source, market, category, captured_at, rank, product_id, title,
+                 product_url, price, rating, review_count, image_url, image_phash, raw_json)
+            VALUES
+                ('test', 'US', 'Skincare - BrandA', '2099-01-01 00:00:00', 9,
+                 'PROD-001', 'Moisturizer A', '', 18.99, 4.4, 1260, '', '', ''),
+                ('test', 'GB', 'Skincare - BrandA', '2099-01-02 00:00:00', 10,
+                 'PROD-001', 'Moisturizer A', '', 50, 4.4, 3000, '', '', '')
+        """))
+        rows = conn.execute(text(PAIR_QUERY)).fetchall()
+    # Two adjacent US changes and one independent BrandB change; no GB pair.
+    assert len(rows) == 3
+    assert sorted(row[1] for row in rows) == [-3, 1, 5]
+
+
+def test_pair_query_does_not_bridge_unavailable_rank(db_engine):
+    from scripts.sql_analysis import PAIR_QUERY
+
+    with db_engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO product_snapshots
+                (source, market, category, captured_at, rank, product_id, title,
+                 product_url, price, rating, review_count, image_url, image_phash, raw_json)
+            VALUES
+                ('test', 'US', 'Skincare - BrandA', '2099-01-01 00:00:00', -1,
+                 'PROD-001', 'Moisturizer A', '', 18.99, 4.4, 1260, '', '', ''),
+                ('test', 'US', 'Skincare - BrandA', '2099-01-02 00:00:00', 7,
+                 'PROD-001', 'Moisturizer A', '', 17.99, 4.4, 1270, '', '', '')
+        """))
+        rows = conn.execute(text(PAIR_QUERY)).fetchall()
+    assert len(rows) == 2
